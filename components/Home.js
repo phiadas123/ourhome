@@ -225,6 +225,16 @@ export default function Home({ householdId }) {
   }
   function stopSelecting() { setSelecting(false); setSelected(new Set()); }
 
+  async function markSelectedBought() {
+    const ids = [...selected];
+    if (!ids.length) return;
+    stopSelecting();
+    setItems((p) => p.map((x) => (selected.has(x.id) ? { ...x, bought: true, included: true } : x)));
+    const { error } = await sb.from("items").update({ bought: true, included: true }).in("id", ids);
+    if (error) { showToast("That didn't save. Try again."); load(); return; }
+    showToast(`Marked ${ids.length} piece${ids.length === 1 ? "" : "s"} as bought.`);
+  }
+
   async function removeSelected() {
     const list = items.filter((i) => selected.has(i.id));
     if (!list.length) return;
@@ -402,6 +412,7 @@ export default function Home({ householdId }) {
                 onSelect={toggleSelect}
                 onEdit={setEditingId}
                 onToggle={(it) => updateItem(it.id, { included: !(it.included !== false) })}
+                onBought={(it) => { const b = !it.bought; updateItem(it.id, b ? { bought: true, included: true } : { bought: false }); showToast(b ? `${it.title || "Piece"} marked as bought.` : "Marked as not bought."); }}
                 onRemove={removeItem}
               />
             ))}
@@ -415,6 +426,7 @@ export default function Home({ householdId }) {
           <span className="select-count">{selected.size ? `${selected.size} selected` : "Tap pieces to select them"}</span>
           <span className="select-spacer" />
           <button className="btn" onClick={stopSelecting}>Cancel</button>
+          <button className="btn" disabled={!selected.size} onClick={markSelectedBought}>Mark bought</button>
           <button className="btn primary danger-fill" disabled={!selected.size} onClick={removeSelected}>Delete{selected.size ? ` ${selected.size}` : ""}</button>
         </footer>
       ) : (
@@ -423,6 +435,12 @@ export default function Home({ householdId }) {
             <span className="tally-label">Whole house</span>
             <span className="tally-big">{money(house.included, currency)}</span>
           </div>
+          {house.boughtCount > 0 && (
+            <div className="tally-block tally-progress">
+              <span className="tally-label">Bought {money(house.bought, currency)}</span>
+              <span className="tally-mid">{money(house.left, currency)} <small>left to buy</small></span>
+            </div>
+          )}
           {current ? (
             <div className="tally-block tally-room">
               <span className="tally-label">{current.name}</span>
@@ -431,7 +449,7 @@ export default function Home({ householdId }) {
           ) : (
             <div className="tally-side">
               {house.count
-                ? <>{house.includedCount} of {house.count} pieces included<br /><span>{money(house.all, currency)} if you bought everything</span></>
+                ? <>{house.boughtCount ? `${house.boughtCount} of ${house.includedCount} pieces bought` : `${house.includedCount} of ${house.count} pieces included`}<br /><span>{money(house.all, currency)} if you bought everything</span></>
                 : "Totals appear as you add pieces"}
             </div>
           )}
@@ -528,7 +546,7 @@ export default function Home({ householdId }) {
 
 /* ---------- one room, with all its sections ---------- */
 
-function RoomBlock({ room, single, onOpen, onSwatch, onReorder, onAddInspo, onViewInspo, items, currency, selecting, selected, justAdded, secKey, onEditRoom, onAddSection, onEditSection, onAdd, onSelect, onEdit, onToggle, onRemove }) {
+function RoomBlock({ room, single, onOpen, onSwatch, onReorder, onAddInspo, onViewInspo, items, currency, selecting, selected, justAdded, secKey, onEditRoom, onAddSection, onEditSection, onAdd, onSelect, onEdit, onToggle, onBought, onRemove }) {
   const t = totals(items);
   const names = [...sectionsOf(room), ...new Set(items.map((i) => i.section).filter((s) => !sectionsOf(room).includes(s)))];
   return (
@@ -538,7 +556,7 @@ function RoomBlock({ room, single, onOpen, onSwatch, onReorder, onAddInspo, onVi
           {single
             ? <h1 className="room-title">{room.name}</h1>
             : <h2 className="room-title"><button className="room-open" onClick={onOpen}>{room.name}</button></h2>}
-          <p className="room-sub">{t.count ? `${money(t.included, currency)} · ${t.includedCount} of ${t.count} piece${t.count === 1 ? "" : "s"} included` : "No pieces yet"}</p>
+          <p className="room-sub">{t.count ? `${money(t.included, currency)} · ${t.boughtCount ? `${t.boughtCount} of ${t.includedCount} bought · ${money(t.left, currency)} left to buy` : `${t.includedCount} of ${t.count} piece${t.count === 1 ? "" : "s"} included`}` : "No pieces yet"}</p>
         </div>
         <div className="head-actions">
           {!single && <button className="btn ghost" onClick={onOpen}>Open room</button>}
@@ -567,7 +585,7 @@ function RoomBlock({ room, single, onOpen, onSwatch, onReorder, onAddInspo, onVi
           <div className="section" key={s} id={secKey(room.id, s)}>
             <div className="sec-head">
               <h3>{s}</h3>
-              <span className="sec-meta">{list.length ? money(st.included, currency) : ""}</span>
+              <span className="sec-meta">{list.length ? `${money(st.included, currency)}${st.boughtCount ? ` · ${st.boughtCount} of ${st.includedCount} bought` : ""}` : ""}</span>
               <span className="select-spacer" />
               <button className="sec-link" onClick={() => onEditSection(s)}>Edit</button>
             </div>
@@ -581,7 +599,7 @@ function RoomBlock({ room, single, onOpen, onSwatch, onReorder, onAddInspo, onVi
               {list.map((it) => (
                 <Card key={it.id} item={it} currency={currency} fresh={justAdded === it.id}
                   selecting={selecting} selected={selected.has(it.id)} onSelect={() => onSelect(it.id)}
-                  onEdit={() => onEdit(it.id)} onToggle={() => onToggle(it)} onRemove={() => onRemove(it)} />
+                  onEdit={() => onEdit(it.id)} onToggle={() => onToggle(it)} onBought={() => onBought(it)} onRemove={() => onRemove(it)} />
               ))}
             </div>
           </div>
@@ -720,15 +738,16 @@ function AddSheet({ where, currency, readLink, onUpload, onClose, onAdd, onAddMa
   );
 }
 
-function Card({ item, currency, fresh, selecting, selected, onSelect, onEdit, onToggle, onRemove }) {
+function Card({ item, currency, fresh, selecting, selected, onSelect, onEdit, onToggle, onBought, onRemove }) {
   const [imgFailed, setImgFailed] = useState(false);
-  const included = item.included !== false;
+  const bought = !!item.bought;
+  const included = item.included !== false || bought;
   const loading = isLoading(item);
   const q = Math.max(1, Number(item.qty) || 1);
   const hasPrice = item.price != null && Number(item.price) > 0;
   const cur = item.currency || currency;
   return (
-    <article id={`piece-${item.id}`} className={`card${included ? "" : " off"}${loading ? " loading" : ""}${fresh ? " fresh" : ""}${selecting ? " selecting" : ""}${selected ? " selected" : ""}`}>
+    <article id={`piece-${item.id}`} className={`card${included ? "" : " off"}${loading ? " loading" : ""}${fresh ? " fresh" : ""}${bought ? " bought" : ""}${selecting ? " selecting" : ""}${selected ? " selected" : ""}`}>
       {selecting && (
         <button className="select-cover" onClick={onSelect} aria-pressed={selected} aria-label={`${selected ? "Deselect" : "Select"} ${item.title}`}>
           <span className="select-dot"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg></span>
@@ -746,7 +765,8 @@ function Card({ item, currency, fresh, selecting, selected, onSelect, onEdit, on
             </div>
           )}
         </a>
-        {!loading && !selecting && (
+        {bought && <span className="bought-badge">Bought</span>}
+        {!loading && !selecting && !bought && (
           <button className={`check${included ? " on" : ""}`} onClick={onToggle} aria-pressed={included}
             aria-label={included ? "Included in total. Tap to set aside" : "Set aside. Tap to include"}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>
@@ -762,6 +782,9 @@ function Card({ item, currency, fresh, selecting, selected, onSelect, onEdit, on
       </button>
       {!selecting && (
         <div className="card-actions">
+          <button className={`bought-btn${bought ? " on" : ""}`} onClick={onBought} aria-pressed={bought}>
+            {bought ? "✓ Bought" : "Mark bought"}
+          </button>
           <button onClick={onEdit}>Edit</button>
           <button onClick={onRemove}>Remove</button>
         </div>
@@ -822,7 +845,7 @@ function EditSheet({ item, rooms, currency, onUpload, onClose, onSave, onRefresh
   const movable = rooms.filter((r) => sectionsOf(r).length || r.id === item.room_id);
   const [f, setF] = useState({
     title: item.title || "", price: item.price ?? "", qty: item.qty || 1, room_id: item.room_id,
-    section: item.section, notes: item.notes || "", included: item.included !== false,
+    section: item.section, notes: item.notes || "", included: item.included !== false, bought: !!item.bought,
   });
   const room = rooms.find((r) => r.id === f.room_id);
   const secs = [...new Set([...sectionsOf(room), ...(f.room_id === item.room_id ? [item.section] : [])])];
@@ -841,7 +864,7 @@ function EditSheet({ item, rooms, currency, onUpload, onClose, onSave, onRefresh
       price: f.price === "" ? null : Math.max(0, Number(f.price)),
       qty: Math.max(1, parseInt(f.qty, 10) || 1),
       room_id: f.room_id, section: secs.includes(f.section) ? f.section : secs[0],
-      notes: f.notes.trim() || null, included: f.included,
+      notes: f.notes.trim() || null, included: f.included || f.bought, bought: f.bought,
       status: f.price === "" ? (item.status === "failed" ? "failed" : "needs_price") : "ready",
     }, newUrl, (cleanPhoto || null) !== (item.image_url || null));
   }
@@ -891,7 +914,8 @@ function EditSheet({ item, rooms, currency, onUpload, onClose, onSave, onRefresh
           </label>
         </div>
         <label className="field"><span>Notes</span><textarea rows={2} value={f.notes} onChange={set("notes")} placeholder="Colour, size, alternatives…" /></label>
-        <label className="switch"><input type="checkbox" checked={f.included} onChange={set("included")} /><span>Include in our total</span></label>
+        <label className="switch"><input type="checkbox" checked={f.bought} onChange={set("bought")} /><span>We&rsquo;ve bought this</span></label>
+        {!f.bought && <label className="switch"><input type="checkbox" checked={f.included} onChange={set("included")} /><span>Include in our total</span></label>}
         <div className="sheet-foot">
           <button type="button" className="btn ghost danger" onClick={onRemove}>Remove</button>
           <button className="btn primary">Done</button>

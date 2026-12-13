@@ -40,6 +40,7 @@ create table if not exists public.items (
   currency text,
   qty int not null default 1,
   included boolean not null default true,
+  bought boolean not null default false,
   notes text,
   status text not null default 'ready',
   created_at timestamptz not null default now()
